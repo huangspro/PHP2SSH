@@ -143,10 +143,10 @@
         busy = false;
         request = null;
         command = '';
-        showPrompt();
+
     }
 
-    showPrompt();
+
 
     // Keyboard input
     term.onData(function(data) {
@@ -162,7 +162,7 @@
             command = '';
 
             if (!input) {
-                showPrompt();
+
                 return;
             }
 
@@ -183,7 +183,7 @@
         if (data === '\u0003') {
             command = '';
             term.write('^C\r\n');
-            showPrompt();
+
             return;
         }
 
@@ -213,13 +213,11 @@
 
         // Display stdout
         if (response.stdout) {
-            term.write(
-                response.stdout.replace(/\r?\n/g, '\r\n')
-            );
+            const output = response.stdout
+                .replace(/^[\s\S]*?\r\n/, '')
+                .replace(/\r?\n$/, '');
 
-            if (!response.stdout.endsWith('\n')) {
-                term.write('\r\n');
-            }
+            term.write(output.replace(/\r?\n/g, '\r\n'));
         }
 
         // Display stderr in red
