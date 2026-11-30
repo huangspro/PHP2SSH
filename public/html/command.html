@@ -1,0 +1,280 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web Terminal</title>
+
+    <!-- xterm.js -->
+    <link rel="stylesheet"
+          href="https://cdn.jsdelivr.net/npm/xterm/css/xterm.css">
+
+    <script src="https://cdn.jsdelivr.net/npm/jquery/dist/jquery.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm/lib/xterm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit/lib/xterm-addon-fit.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #0b1120;
+            font-family: Arial, sans-serif;
+        }
+
+        .terminal-window {
+            width: 90%;
+            max-width: 1000px;
+            height: 600px;
+            background: #111827;
+            border: 1px solid #263449;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 25px 80px rgba(0, 0, 0, .5);
+        }
+
+        .terminal-header {
+            height: 45px;
+            display: flex;
+            align-items: center;
+            padding: 0 16px;
+            background: #1e293b;
+            border-bottom: 1px solid #334155;
+        }
+
+        .dots {
+            display: flex;
+            gap: 7px;
+        }
+
+        .dot {
+            width: 11px;
+            height: 11px;
+            border-radius: 50%;
+        }
+
+        .red    { background: #ff5f57; }
+        .yellow { background: #febc2e; }
+        .green  { background: #28c840; }
+
+        .terminal-title {
+            flex: 1;
+            text-align: center;
+            color: #94a3b8;
+            font-size: 13px;
+            margin-right: 42px;
+        }
+
+        #terminal {
+            height: calc(100% - 45px);
+            padding: 16px;
+        }
+
+        @media (max-width: 600px) {
+            .terminal-window {
+                width: 96%;
+                height: 80vh;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="terminal-window">
+
+    <div class="terminal-header">
+        <div class="dots">
+            <span class="dot red"></span>
+            <span class="dot yellow"></span>
+            <span class="dot green"></span>
+        </div>
+
+        <div class="terminal-title">
+            Web Terminal
+        </div>
+    </div>
+
+    <div id="terminal"></div>
+
+</div>
+
+<script>
+    const term = new Terminal({
+        cursorBlink: true,
+        fontSize: 14,
+        fontFamily: 'Consolas, monospace',
+        theme: {
+            background: '#111827',
+            foreground: '#e2e8f0',
+            cursor: '#38bdf8',
+            green: '#4ade80',
+            blue: '#38bdf8'
+        }
+    });
+
+    const fitAddon = new FitAddon.FitAddon();
+
+    term.loadAddon(fitAddon);
+    term.open(document.getElementById('terminal'));
+    fitAddon.fit();
+
+    // Terminal state
+    let command = '';
+    let busy = false;
+    let request = null;
+
+    term.writeln('\x1b[1;32mWelcome to Web Terminal!\x1b[0m');
+    term.writeln('Type a command and press Enter.');
+    term.writeln('');
+
+    function showPrompt() {
+        term.write('\x1b[1;32muser@web\x1b[0m:\x1b[1;34m~\x1b[0m$ ');
+    }
+
+    function unlockTerminal() {
+        busy = false;
+        request = null;
+        command = '';
+        showPrompt();
+    }
+
+    showPrompt();
+
+    // Keyboard input
+    term.onData(function(data) {
+
+        // Ignore all input while waiting for the server
+        if (busy) return;
+
+        // Enter
+        if (data === '\r') {
+            term.write('\r\n');
+
+            const input = command.trim();
+            command = '';
+
+            if (!input) {
+                showPrompt();
+                return;
+            }
+
+            executeCommand(input);
+            return;
+        }
+
+        // Backspace
+        if (data === '\u007f') {
+            if (command.length > 0) {
+                command = command.slice(0, -1);
+                term.write('\b \b');
+            }
+            return;
+        }
+
+        // Ctrl+C
+        if (data === '\u0003') {
+            command = '';
+            term.write('^C\r\n');
+            showPrompt();
+            return;
+        }
+
+        // Printable characters
+        if (data >= ' ' && data.length === 1) {
+            command += data;
+            term.write(data);
+        }
+    });
+
+    // Execute command
+    function executeCommand(input) {
+
+        // Lock terminal immediately
+        busy = true;
+
+        request = $.ajax({
+    url: '../receiver.php',
+    method: 'POST',
+    data: {
+        command: input
+    },
+    dataType: 'json',
+    timeout: 20000,
+
+    success: function(response) {
+
+        // Display stdout
+        if (response.stdout) {
+            term.write(
+                response.stdout.replace(/\r?\n/g, '\r\n')
+            );
+
+            if (!response.stdout.endsWith('\n')) {
+                term.write('\r\n');
+            }
+        }
+
+        // Display stderr in red
+        if (response.stderr) {
+            term.write('\x1b[1;31m');
+
+            term.write(
+                response.stderr.replace(/\r?\n/g, '\r\n')
+            );
+
+            term.write('\x1b[0m');
+
+            if (!response.stderr.endsWith('\n')) {
+                term.write('\r\n');
+            }
+        }
+
+        // Display exit status if command failed
+        if (response.exit_status !== 0) {
+            term.writeln(
+                '\x1b[1;31mExit status: ' +
+                response.exit_status +
+                '\x1b[0m'
+            );
+        }
+    },
+
+    error: function(xhr, status) {
+
+        if (status === 'timeout') {
+            alert('No response from the server. The terminal is unlocked.');
+            return;
+        }
+
+        if (status === 'abort') {
+            return;
+        }
+
+        term.writeln(
+            '\x1b[1;31mError: Request failed (' +
+            xhr.status + ')\x1b[0m'
+        );
+    },
+
+    complete: function() {
+        unlockTerminal();
+    }
+});
+    }
+
+    // Responsive terminal
+    window.addEventListener('resize', function() {
+        fitAddon.fit();
+    });
+</script>
+
+</body>
+</html>
